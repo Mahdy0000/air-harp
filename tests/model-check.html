@@ -1,0 +1,10 @@
+<!doctype html><body><pre id=o>pending</pre><script type="module">
+import { FilesetResolver, HandLandmarker } from '../vendor/vision_bundle.mjs';
+try {
+  const f = await FilesetResolver.forVisionTasks('../vendor/wasm');
+  const h = await HandLandmarker.createFromOptions(f, { baseOptions: { modelAssetPath: '../vendor/hand_landmarker.task', delegate: 'CPU' }, runningMode: 'IMAGE', numHands: 2 });
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const r = h.detect(c);
+  document.getElementById('o').textContent = 'MODEL_OK hands=' + r.landmarks.length;
+} catch (e) { document.getElementById('o').textContent = 'MODEL_FAIL ' + e.message; }
+</script></body>
