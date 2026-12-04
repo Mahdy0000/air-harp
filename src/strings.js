@@ -7,9 +7,9 @@ import { midiForLength } from './tuning.js';
 export class StringWorld {
   constructor(opts = {}) {
     this.minLen = opts.minLen ?? 0.06;
-    this.ttl = opts.ttl ?? 14;
+    this.ttl = opts.ttl ?? 40;
     this.cooldown = opts.cooldown ?? 0.18;
-    this.maxStrings = opts.maxStrings ?? 24;
+    this.maxStrings = opts.maxStrings ?? 12;
     this.strings = [];
     this.active = null;
     this.prevTips = new Map();
@@ -22,11 +22,12 @@ export class StringWorld {
     const pinchers = hands.filter(h => h.pinched);
     if (pinchers.length >= 2) {
       const [a, b] = pinchers;
-      this.active = { a: { ...a.tip }, b: { ...b.tip } };
+      const pa = a.pinchPt ?? a.tip, pb = b.pinchPt ?? b.tip;
+      this.active = { a: { ...pa }, b: { ...pb } };
     } else if (this.active) {
       const len = dist(this.active.a, this.active.b);
       if (len >= this.minLen) {
-        const s = { id: this.nextId++, a: this.active.a, b: this.active.b, born: t, lastPluck: -1e9, len };
+        const s = { id: this.nextId++, hue: (this.nextId * 47) % 360, a: this.active.a, b: this.active.b, born: t, lastPluck: -1e9, len };
         this.strings.push(s);
         if (this.strings.length > this.maxStrings) this.strings.shift();
         events.push({ type: 'pluck', string: s, midi: midiForLength(len), vel: 0.9, committed: true });

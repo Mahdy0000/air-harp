@@ -1,6 +1,6 @@
 import { StringWorld } from './strings.js';
 import { Harp } from './audio.js';
-import { draw } from './render.js';
+import { draw, Sparks } from './render.js';
 import { frequencyOf, noteName } from './tuning.js';
 import { handFromLandmarks } from './hands.js';
 
@@ -12,6 +12,8 @@ const noteEl = document.getElementById('note');
 const world = new StringWorld();
 const harp = new Harp();
 const flashes = new Map();
+const sparks = new Sparks();
+let lastT = 0;
 let hands = [];
 const params = new URLSearchParams(location.search);
 const t0 = performance.now();
@@ -24,6 +26,7 @@ addEventListener('resize', resize); resize();
 function handleEvents(evs) {
   for (const e of evs) {
     flashes.set(e.string.id, now());
+    sparks.burst(e.string.a, e.string.b, 18 + Math.round(24 * e.vel), e.vel);
     harp.pluck(frequencyOf(e.midi), e.vel);
     noteEl.textContent = noteName(e.midi);
   }
@@ -53,6 +56,7 @@ function demoHands(t) {
   const k = (T - 4.5) / 5.5; return [{ id: 'd3', tip: { x: 0.1 + 0.8 * k, y: 0.5 }, pinched: false }];
 }
 
+const bgVideo = () => (video.srcObject || video.src) && video.readyState >= 2 ? video : null;
 let landmarker = null, lastVideoTime = -1;
 async function startCamera() {
   const { FilesetResolver, HandLandmarker } = await import('../vendor/vision_bundle.mjs');
@@ -75,17 +79,25 @@ function cameraHands() {
   });
 }
 
+if (params.get('src')) { // test mode: use a video file instead of the camera (hand tracking runs on it)
+  video.src = params.get('src'); video.muted = true; video.style.display = 'none'; video.loop = true;
+  video.currentTime = parseFloat(params.get('t') || '0');
+  (async () => { await import('../vendor/vision_bundle.mjs').then(async ({ FilesetResolver, HandLandmarker }) => {
+    const fs = await FilesetResolver.forVisionTasks('./vendor/wasm');
+    landmarker = await HandLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: './vendor/hand_landmarker.task', delegate: 'CPU' }, runningMode: 'VIDEO', numHands: 2 });
+    await video.play(); window.__ready = true; }); })();
+}
 document.getElementById('cambtn').addEventListener('click', async () => {
   harp.start();
   try { await startCamera(); } catch (e) { status.textContent = 'Camera unavailable (' + e.message + '). Using mouse.'; landmarker = null; }
 });
 
 function frame() {
-  const t = now();
-  if (simT !== null && params.has('skip')) { hands = demoHands(t); draw(ctx, canvas.width, canvas.height, world, hands, t, flashes); return requestAnimationFrame(frame); }
+  const t = now(); sparks.step(Math.max(0, t - lastT)); lastT = t;
+  if (simT !== null && params.has('skip')) { hands = demoHands(t); draw(ctx, canvas.width, canvas.height, world, hands, t, flashes, sparks, bgVideo()); return requestAnimationFrame(frame); }
   hands = params.has('demo') ? demoHands(t) : landmarker ? cameraHands() : mouseHands();
   handleEvents(world.update(hands, t));
-  draw(ctx, canvas.width, canvas.height, world, hands, t, flashes);
+  draw(ctx, canvas.width, canvas.height, world, hands, t, flashes, sparks, bgVideo());
   requestAnimationFrame(frame);
 }
 if (params.has('demo') && params.has('skip')) {
