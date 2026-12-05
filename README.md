@@ -1,9 +1,11 @@
 # Air Harp
 
+**Live: https://mahdy0000.github.io/air-harp/** (open it, press "Use camera", allow the webcam)
+
 Draw strings of light in mid-air with your fingers. Inspired by a reel by sonicdeadhorse
 (real-time hand tracking in TouchDesigner). This is a browser version built on MediaPipe Hand Landmarker.
 
-## Run
+## Run locally
 ```
 npm run setup   # downloads @mediapipe/tasks-vision and the hand_landmarker.task model into vendor/
 npm start       # http://localhost:8080
