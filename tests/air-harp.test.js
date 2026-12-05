@@ -60,3 +60,44 @@ test('pinch detection with hysteresis and mirroring', () => {
   assert.ok(handFromLandmarks(lm, true).pinched);
   assert.ok(!handFromLandmarks(lm, false).pinched);
 });
+
+import { ksBuffer } from '../src/audio.js';
+test('plucked string has the right pitch, no clicks, no clipping', () => {
+  const sr = 48000;
+  for (const f of [261.63, 392, 523.25, 880]) {
+    const y = ksBuffer(f, sr);
+    assert.ok(y.every(Number.isFinite));
+    assert.ok(Math.max(...y.slice(0, 20000).map(Math.abs)) <= 0.9);
+    assert.ok(Math.abs(y[0]) < 0.01 && Math.abs(y[y.length - 1]) < 0.001);
+    // autocorrelation pitch over the first 0.3 s, skipping the noisy attack
+    let best = 0, bestLag = 0;
+    for (let lag = Math.floor(sr / 1000); lag < sr / 150; lag++) {
+      let s = 0; for (let i = 4000; i < 4000 + 8000; i++) s += y[i] * y[i + lag];
+      if (s > best) { best = s; bestLag = lag; }
+    }
+    assert.ok(Math.abs(sr / bestLag - f) / f < 0.02, `${f} Hz measured ${sr / bestLag}`);
+  }
+});
+function fakeHand(fist) {
+  const lm = Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5 }));
+  lm[0] = { x: 0.5, y: 0.9 }; lm[9] = { x: 0.5, y: 0.6 };
+  for (const [tip, pip] of [[8, 6], [12, 10], [16, 14], [20, 18]]) { lm[pip] = { x: 0.5, y: 0.5 }; lm[tip] = { x: 0.5, y: fist ? 0.7 : 0.2 }; }
+  lm[4] = { x: 0.5, y: fist ? 0.69 : 0.5 }; lm[8].x = 0.5;
+  return lm;
+}
+test('a closed fist is detected and is never a pinch; an open hand is neither', () => {
+  const f = handFromLandmarks(fakeHand(true)); assert.ok(f.fist); assert.ok(!f.pinched);
+  const o = handFromLandmarks(fakeHand(false)); assert.ok(!o.fist);
+});
+test('erase removes strings near a point and keeps far ones; clear empties', () => {
+  const w = new StringWorld();
+  w.update([{id:'a',tip:{x:.2,y:.3},pinched:true},{id:'b',tip:{x:.8,y:.3},pinched:true}], 0);
+  w.update([{id:'a',tip:{x:.2,y:.3},pinched:false},{id:'b',tip:{x:.8,y:.3},pinched:false}], 0.1);
+  w.update([{id:'a',tip:{x:.2,y:.8},pinched:true},{id:'b',tip:{x:.8,y:.8},pinched:true}], 1);
+  w.update([{id:'a',tip:{x:.2,y:.8},pinched:false},{id:'b',tip:{x:.8,y:.8},pinched:false}], 1.1);
+  assert.equal(w.strings.length, 2);
+  assert.equal(w.erase({x:.5,y:.32}, 0.12, 16/9), 1);
+  assert.equal(w.strings.length, 1);
+  assert.equal(w.erase({x:.5,y:.1}, 0.12, 16/9), 0);
+  assert.equal(w.clear(), 1);
+});

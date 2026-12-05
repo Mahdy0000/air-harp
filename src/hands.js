@@ -8,9 +8,13 @@ export const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,1
 export function handFromLandmarks(lm, prevPinched = false, mirror = true) {
   const size = dist(lm[0], lm[9]) || 1e-6;
   const ratio = dist(lm[4], lm[8]) / size;
-  const pinched = prevPinched ? ratio < 0.55 : ratio < 0.38;   // hysteresis
+  // fist: at least 3 of the 4 fingertips are closer to the wrist than their middle joint
+  let curled = 0;
+  for (const [tip, pip] of [[8, 6], [12, 10], [16, 14], [20, 18]]) if (dist(lm[tip], lm[0]) < dist(lm[pip], lm[0])) curled++;
+  const fist = curled >= 3;
+  const pinched = !fist && (prevPinched ? ratio < 0.55 : ratio < 0.38);   // hysteresis
   const mx = p => ({ x: mirror ? 1 - p.x : p.x, y: p.y });
   const tip = mx(lm[8]);
   const pinchPt = { x: (mx(lm[4]).x + tip.x) / 2, y: (lm[4].y + lm[8].y) / 2 };
-  return { tip, pinchPt, pinched, ratio, landmarks: lm.map(mx) };
+  return { tip, pinchPt, pinched, fist, palm: mx(lm[9]), ratio, landmarks: lm.map(mx) };
 }

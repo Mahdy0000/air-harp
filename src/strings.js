@@ -38,7 +38,7 @@ export class StringWorld {
     // plucking by fingertips that are not pinching
     for (const h of hands) {
       const prev = this.prevTips.get(h.id);
-      if (prev && !h.pinched) {
+      if (prev && !h.pinched && !h.fist) {
         for (const s of this.strings) {
           if (t - s.lastPluck < this.cooldown) continue;
           if (segmentsIntersect(prev, h.tip, s.a, s.b)) {
@@ -54,6 +54,15 @@ export class StringWorld {
     this.strings = this.strings.filter(s => t - s.born < this.ttl);
     return events;
   }
+
+  // Remove strings whose line passes within r (in units of screen height) of p. aspect = width / height.
+  erase(p, r, aspect = 1) {
+    const sc = q => ({ x: q.x * aspect, y: q.y });
+    const before = this.strings.length;
+    this.strings = this.strings.filter(s => pointSegment(sc(p), sc(s.a), sc(s.b)).d > r);
+    return before - this.strings.length;
+  }
+  clear() { const n = this.strings.length; this.strings = []; this.active = null; return n; }
 
   // 0..1 life left, for fading
   life(s, t) { return Math.max(0, 1 - (t - s.born) / this.ttl); }

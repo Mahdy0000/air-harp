@@ -56,7 +56,14 @@ function demoHands(t) {
   const k = (T - 4.5) / 5.5; return [{ id: 'd3', tip: { x: 0.1 + 0.8 * k, y: 0.5 }, pinched: false }];
 }
 
-const bgVideo = () => (video.srcObject || video.src) && video.readyState >= 2 ? video : null;
+// The background is the exact frame that was sent to the hand model (snapshot), so skeleton and image never drift apart.
+const snap = document.createElement('canvas'); let snapOk = false;
+const bgVideo = () => snapOk ? snap : null;
+// Map mirrored video-normalized coords to screen-normalized coords, with the same object-fit: cover math as render.js.
+function coverMap(vw, vh) {
+  const W = canvas.width, H = canvas.height, k = Math.max(W / vw, H / vh), dw = vw * k, dh = vh * k, ox = (W - dw) / 2, oy = (H - dh) / 2;
+  return p => ({ x: (p.x * dw + ox) / W, y: (p.y * dh + oy) / H });
+}
 let landmarker = null, lastVideoTime = -1;
 
 // Visible diagnostics: every stage and failure is shown on screen, never swallowed.
@@ -124,7 +131,7 @@ async function startCamera() {
     await video.play();
   } catch (e) { setStage('failed', 'Camera unavailable: ' + errText(e) + '. Using mouse.', true); landmarker = null; return; }
   diag.camSince = performance.now(); diag.error = '';
-  setStage('running', 'Camera on. Pinch both hands, pull apart, release. Swipe a finger across a string.');
+  setStage('running', 'Camera on. Pinch both hands, pull apart, release. Swipe a finger across a string. Close your fist over strings (or press C) to erase.');
 }
 const pinchState = new Map();
 let detectFails = 0;
@@ -134,7 +141,9 @@ function cameraHands() {
   let res;
   try {
     const t0 = performance.now();
-    res = landmarker.detectForVideo(video, t0);
+    if (snap.width !== video.videoWidth || snap.height !== video.videoHeight) { snap.width = video.videoWidth; snap.height = video.videoHeight; }
+    snap.getContext('2d').drawImage(video, 0, 0); snapOk = true;
+    res = landmarker.detectForVideo(snap, t0);
     diag.detectMs = performance.now() - t0; diag.detects++; detectFails = 0;
   } catch (e) {
     detectFails++; diag.error = 'detect failed: ' + errText(e);
@@ -144,6 +153,8 @@ function cameraHands() {
   diag.lastHands = res.landmarks.length; diag.handsSeen += res.landmarks.length;
   return res.landmarks.map((lm, i) => {
     const h = handFromLandmarks(lm, pinchState.get(i) || false);
+    const f = coverMap(snap.width, snap.height);
+    h.tip = f(h.tip); h.pinchPt = f(h.pinchPt); h.palm = f(h.palm); h.landmarks = h.landmarks.map(f);
     pinchState.set(i, h.pinched); h.id = 'h' + i; return h;
   });
 }
@@ -169,6 +180,7 @@ function frameInner() {
   if (simT !== null && params.has('skip')) { hands = demoHands(t); draw(ctx, canvas.width, canvas.height, world, hands, t, flashes, sparks, bgVideo()); return; }
   hands = params.has('demo') ? demoHands(t) : (landmarker && diag.stage === 'running') ? cameraHands() : mouseHands();
   handleEvents(world.update(hands, t));
+  for (const hd of hands) if (hd.fist && world.erase(hd.palm, 0.12, canvas.width / canvas.height)) { noteEl.textContent = ''; }
   draw(ctx, canvas.width, canvas.height, world, hands, t, flashes, sparks, bgVideo());
 }
 if (params.has('demo') && params.has('skip')) {
@@ -179,4 +191,5 @@ if (params.has('demo') && params.has('skip')) {
 }
 if (!status.textContent) status.textContent = 'Mouse mode: hold and drag to stretch a string, release to commit, hover across it to pluck. Or press Use camera.';
 requestAnimationFrame(frame);
+addEventListener('keydown', e => { if (['c', 'C', 'Delete', 'Backspace', 'Escape'].includes(e.key)) { world.clear(); noteEl.textContent = ''; } });
 window.__world = world; window.__plucks = 0; window.__now = now;

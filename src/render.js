@@ -22,7 +22,9 @@ export class Sparks {
 export function draw(ctx, w, h, world, hands, t, flashes, sparks, video) {
   ctx.globalAlpha = 1; ctx.shadowBlur = 0;
   if (video) {
-    ctx.save(); ctx.translate(w, 0); ctx.scale(-1, 1); ctx.drawImage(video, 0, 0, w, h); ctx.restore();
+    const sw = video.videoWidth || video.width, sh = video.videoHeight || video.height, k = Math.max(w / sw, h / sh);
+    const dw = sw * k, dh = sh * k;   // object-fit: cover, mirrored; main.js maps landmarks with the same numbers
+    ctx.save(); ctx.translate(w, 0); ctx.scale(-1, 1); ctx.drawImage(video, (w - dw) / 2, (h - dh) / 2, dw, dh); ctx.restore();
     ctx.fillStyle = 'rgba(0,0,0,0.12)'; ctx.fillRect(0, 0, w, h);
   } else { const g = ctx.createLinearGradient(0, 0, 0, h); g.addColorStop(0, '#1a1f2b'); g.addColorStop(1, '#07090e'); ctx.fillStyle = g; ctx.fillRect(0, 0, w, h); }
   ctx.lineCap = 'round';
@@ -77,6 +79,7 @@ export function draw(ctx, w, h, world, hands, t, flashes, sparks, video) {
     for (const [i, j] of BONES) { const [x1, y1] = P(hd.landmarks[i]), [x2, y2] = P(hd.landmarks[j]); ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
     ctx.fillStyle = '#c00000';
     for (const p of hd.landmarks) { const [x, y] = P(p); ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.fill(); }
+    if (hd.fist) { const [fx, fy] = P(hd.palm); ctx.strokeStyle = '#ff4d4d'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(fx, fy, 0.12 * h, 0, 7); ctx.stroke(); }
     const [px, py] = P(hd.pinchPt);
     ctx.strokeStyle = hd.pinched ? '#ff9a2e' : '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(px, py, 7, 0, 7); ctx.stroke();
   }
