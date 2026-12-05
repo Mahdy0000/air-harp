@@ -28,7 +28,7 @@ function handleEvents(evs) {
     flashes.set(e.string.id, now());
     sparks.burst(e.string.a, e.string.b, 18 + Math.round(24 * e.vel), e.vel);
     harp.pluck(frequencyOf(e.midi), e.vel);
-    noteEl.textContent = noteName(e.midi);
+    noteEl.textContent = noteName(e.midi); window.__plucks = (window.__plucks||0) + 1;
   }
 }
 
@@ -58,21 +58,90 @@ function demoHands(t) {
 
 const bgVideo = () => (video.srcObject || video.src) && video.readyState >= 2 ? video : null;
 let landmarker = null, lastVideoTime = -1;
-async function startCamera() {
-  const { FilesetResolver, HandLandmarker } = await import('../vendor/vision_bundle.mjs');
-  const fileset = await FilesetResolver.forVisionTasks('./vendor/wasm');
-  landmarker = await HandLandmarker.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: './vendor/hand_landmarker.task' },
+
+// Visible diagnostics: every stage and failure is shown on screen, never swallowed.
+const diag = { stage: 'idle', delegate: '-', error: '', frames: 0, detects: 0, handsSeen: 0, lastHands: 0, camSince: 0, detectMs: 0 };
+window.__diag = diag;
+const errText = e => (e && (e.message || e.name)) ? (e.name && e.name !== 'Error' ? e.name + ': ' : '') + (e.message || '') : String(e);
+function setStage(stage, msg, isErr = false) { diag.stage = stage; if (isErr) diag.error = msg; status.textContent = msg; status.style.color = isErr ? '#ff8a8a' : '#cfd8ff'; }
+function hud() {
+  if (!landmarker && diag.stage !== 'failed' && diag.stage !== 'loading-model') return;
+  const secs = diag.camSince ? (performance.now() - diag.camSince) / 1000 : 0;
+  let line = 'model: ' + diag.delegate + ' | frames: ' + diag.detects + ' | hands now: ' + diag.lastHands;
+  if (diag.error) line += ' | ERROR: ' + diag.error;
+  else if (diag.stage === 'running' && diag.handsSeen === 0 && diag.detects > 0 && secs > 4) line += ' | camera is on but NO HANDS seen yet: show an open hand, good light, 40-80 cm away';
+  hudEl.textContent = line;
+}
+const hudEl = document.createElement('div');
+hudEl.style.cssText = 'position:fixed;left:12px;bottom:12px;max-width:70vw;font:12px ui-monospace,monospace;color:#9fb0e8;background:rgba(0,0,0,.55);padding:6px 8px;border-radius:6px;pointer-events:none';
+document.body.appendChild(hudEl);
+
+async function makeLandmarker(fileset, delegate) {
+  const lm = await HandLandmarkerCtor.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: './vendor/hand_landmarker.task', delegate },
     runningMode: 'VIDEO', numHands: 2 });
-  video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 960, height: 540 } });
-  await video.play();
-  status.textContent = 'Camera on. Pinch both hands, pull apart, release. Swipe a finger across a string.';
+  return lm;
+}
+let HandLandmarkerCtor = null, filesetCache = null;
+async function loadModel(preferred) {
+  setStage('loading-model', 'Loading hand model (about 8 MB)...');
+  hudEl.textContent = 'loading hand model...';
+  let mod;
+  try { mod = await import('../vendor/vision_bundle.mjs'); } catch (e) { throw new Error('could not load vision_bundle.mjs: ' + errText(e)); }
+  HandLandmarkerCtor = mod.HandLandmarker;
+  try { filesetCache = await mod.FilesetResolver.forVisionTasks('./vendor/wasm'); } catch (e) { throw new Error('could not load MediaPipe wasm: ' + errText(e)); }
+  const order = preferred === 'GPU' ? ['GPU', 'CPU'] : ['CPU', 'GPU'];
+  const errs = [];
+  for (const d of order) {
+    try { landmarker = await makeLandmarker(filesetCache, d); diag.delegate = d; return; }
+    catch (e) { errs.push(d + ' delegate failed: ' + errText(e)); }
+  }
+  throw new Error(errs.join(' / '));
+}
+// Prove the model actually runs before declaring success; fall back to the other delegate if not.
+async function selfTest() {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+  landmarker.detectForVideo(c, performance.now());
+}
+async function ensureModel() {
+  if (landmarker) return;
+  await loadModel(params.get('delegate') === 'gpu' ? 'GPU' : 'CPU');
+  try { await selfTest(); }
+  catch (e) {
+    const other = diag.delegate === 'CPU' ? 'GPU' : 'CPU';
+    try { landmarker.close(); } catch {}
+    landmarker = null;
+    try { landmarker = await makeLandmarker(filesetCache, other); diag.delegate = other; await selfTest(); }
+    catch (e2) { landmarker = null; throw new Error('model loaded but cannot run: ' + errText(e) + ' / ' + errText(e2)); }
+  }
+}
+async function startCamera() {
+  try { await ensureModel(); }
+  catch (e) { setStage('failed', 'Hand model failed: ' + errText(e) + '. Using mouse.', true); landmarker = null; return; }
+  setStage('camera', 'Model ready (' + diag.delegate + '). Starting camera...');
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 960, height: 540 } });
+    await video.play();
+  } catch (e) { setStage('failed', 'Camera unavailable: ' + errText(e) + '. Using mouse.', true); landmarker = null; return; }
+  diag.camSince = performance.now(); diag.error = '';
+  setStage('running', 'Camera on. Pinch both hands, pull apart, release. Swipe a finger across a string.');
 }
 const pinchState = new Map();
+let detectFails = 0;
 function cameraHands() {
   if (!landmarker || video.readyState < 2 || video.currentTime === lastVideoTime) return hands;
   lastVideoTime = video.currentTime;
-  const res = landmarker.detectForVideo(video, performance.now());
+  let res;
+  try {
+    const t0 = performance.now();
+    res = landmarker.detectForVideo(video, t0);
+    diag.detectMs = performance.now() - t0; diag.detects++; detectFails = 0;
+  } catch (e) {
+    detectFails++; diag.error = 'detect failed: ' + errText(e);
+    if (detectFails >= 5) { setStage('failed', 'Hand tracking stopped: ' + errText(e) + '. Using mouse.', true); landmarker = null; }
+    return hands;
+  }
+  diag.lastHands = res.landmarks.length; diag.handsSeen += res.landmarks.length;
   return res.landmarks.map((lm, i) => {
     const h = handFromLandmarks(lm, pinchState.get(i) || false);
     pinchState.set(i, h.pinched); h.id = 'h' + i; return h;
@@ -82,23 +151,25 @@ function cameraHands() {
 if (params.get('src')) { // test mode: use a video file instead of the camera (hand tracking runs on it)
   video.src = params.get('src'); video.muted = true; video.style.display = 'none'; video.loop = true;
   video.currentTime = parseFloat(params.get('t') || '0');
-  (async () => { await import('../vendor/vision_bundle.mjs').then(async ({ FilesetResolver, HandLandmarker }) => {
-    const fs = await FilesetResolver.forVisionTasks('./vendor/wasm');
-    landmarker = await HandLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: './vendor/hand_landmarker.task', delegate: 'CPU' }, runningMode: 'VIDEO', numHands: 2 });
-    await video.play(); window.__ready = true; }); })();
+  (async () => {
+    try { await ensureModel(); await video.play(); diag.camSince = performance.now(); setStage('running', 'Test video running.'); window.__ready = true; }
+    catch (e) { setStage('failed', 'Hand model failed: ' + errText(e), true); }
+  })();
 }
 document.getElementById('cambtn').addEventListener('click', async () => {
   harp.start();
-  try { await startCamera(); } catch (e) { status.textContent = 'Camera unavailable (' + e.message + '). Using mouse.'; landmarker = null; }
+  await startCamera();
 });
+// Preload the model on page open so the click only has to open the camera, and a load failure is visible immediately.
+if (!params.has('demo') && !params.get('src')) ensureModel().then(() => { if (diag.stage === 'loading-model') setStage('idle', 'Hand model ready. Press Use camera, or play with the mouse.'); }, e => setStage('failed', 'Hand model failed to load: ' + errText(e) + '. Mouse mode only.', true));
 
-function frame() {
+function frame() { try { frameInner(); } catch (e) { diag.error = 'frame error: ' + errText(e); console.error(e); } hud(); requestAnimationFrame(frame); }
+function frameInner() {
   const t = now(); sparks.step(Math.max(0, t - lastT)); lastT = t;
-  if (simT !== null && params.has('skip')) { hands = demoHands(t); draw(ctx, canvas.width, canvas.height, world, hands, t, flashes, sparks, bgVideo()); return requestAnimationFrame(frame); }
-  hands = params.has('demo') ? demoHands(t) : landmarker ? cameraHands() : mouseHands();
+  if (simT !== null && params.has('skip')) { hands = demoHands(t); draw(ctx, canvas.width, canvas.height, world, hands, t, flashes, sparks, bgVideo()); return; }
+  hands = params.has('demo') ? demoHands(t) : (landmarker && diag.stage === 'running') ? cameraHands() : mouseHands();
   handleEvents(world.update(hands, t));
   draw(ctx, canvas.width, canvas.height, world, hands, t, flashes, sparks, bgVideo());
-  requestAnimationFrame(frame);
 }
 if (params.has('demo') && params.has('skip')) {
   // deterministic fast-forward for headless checks: step 60 fps to ?skip=<seconds>
@@ -106,6 +177,6 @@ if (params.has('demo') && params.has('skip')) {
   for (simT = 0; simT < target; simT += 1 / 60) { world.update(demoHands(simT), simT); }
   window.__skipped = { t: simT, strings: world.strings.length };
 }
-status.textContent = 'Mouse mode: hold and drag to stretch a string, release to commit, hover across it to pluck. Or press Use camera.';
+if (!status.textContent) status.textContent = 'Mouse mode: hold and drag to stretch a string, release to commit, hover across it to pluck. Or press Use camera.';
 requestAnimationFrame(frame);
-window.__world = world; window.__now = now;
+window.__world = world; window.__plucks = 0; window.__now = now;
