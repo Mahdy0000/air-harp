@@ -110,7 +110,9 @@ async function selfTest() {
   const c = document.createElement('canvas'); c.width = 64; c.height = 64;
   landmarker.detectForVideo(c, performance.now());
 }
-async function ensureModel() {
+let modelP = null;
+function ensureModel() { if (landmarker) return Promise.resolve(); if (!modelP) modelP = ensureModelInner().finally(() => { modelP = null; }); return modelP; }
+async function ensureModelInner() {
   if (landmarker) return;
   await loadModel(params.get('delegate') === 'gpu' ? 'GPU' : 'CPU');
   try { await selfTest(); }
@@ -122,14 +124,33 @@ async function ensureModel() {
     catch (e2) { landmarker = null; throw new Error('model loaded but cannot run: ' + errText(e) + ' / ' + errText(e2)); }
   }
 }
-async function startCamera() {
+// Single-flight start: a second click (or any re-entry) joins the start in progress instead of
+// reassigning srcObject, which is what aborted play() with "interrupted by a new load request".
+let starting = null;
+function startCamera() {
+  if (diag.stage === 'running' && video.srcObject) return Promise.resolve();
+  if (!starting) starting = doStartCamera().finally(() => { starting = null; });
+  return starting;
+}
+async function playWithRetry() {
+  for (let i = 0; i < 4; i++) {
+    try { await video.play(); return; }
+    catch (e) {
+      if (e && e.name === 'AbortError' && i < 3) { await new Promise(r => setTimeout(r, 150)); if (!video.paused) return; continue; }
+      throw e;
+    }
+  }
+}
+async function doStartCamera() {
   try { await ensureModel(); }
   catch (e) { setStage('failed', 'Hand model failed: ' + errText(e) + '. Using mouse.', true); landmarker = null; return; }
   setStage('camera', 'Model ready (' + diag.delegate + '). Starting camera...');
   try {
+    if (video.srcObject) video.srcObject.getTracks().forEach(t => t.stop());
+    video.muted = true;
     video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 960, height: 540 } });
-    await video.play();
-  } catch (e) { setStage('failed', 'Camera unavailable: ' + errText(e) + '. Using mouse.', true); landmarker = null; return; }
+    await playWithRetry();
+  } catch (e) { setStage('failed', 'Camera unavailable: ' + errText(e) + '. Using mouse. Press Use camera to retry.', true); return; }
   diag.camSince = performance.now(); diag.error = '';
   setStage('running', 'Camera on. Pinch both hands, pull apart, release. Swipe a finger across a string. Close your fist over strings (or press C) to erase.');
 }
